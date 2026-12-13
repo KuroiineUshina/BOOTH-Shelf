@@ -13,6 +13,7 @@ import {
   parseBoothLibraryPage,
   parseBoothOrderDetail,
   summarizeBoothOrderDetails,
+  syncBoothLibrary,
   PRODUCT_SUPPORT_INDEX_VERSION,
 } from "../src/booth.js";
 import { buildAvatarProfileIds, buildSearchVariants } from "../src/search.js";
@@ -292,8 +293,21 @@ test("백업 크기 제한은 UTF-8 바이트 기준으로 내보내기·가져�
 
 test("라이브러리의 정상 빈 목록만 허용하고 점검·구조 변경·빈 후속 페이지는 거부한다", () => {
   const valid = { title: "Library - BOOTH", hasMain: true, itemCount: 0, page: 1 };
-  for (const text of ["No items purchased", "You have not downloaded any items yet", "아직 구매한 상품이 없습니다.", "ギフトはありません。", "Library is empty"]) {
+  for (const text of [
+    "No items purchased",
+    "You have not downloaded any items yet",
+    "아직 구매한 상품이 없습니다.",
+    "ギフトはありません。",
+    "対象のアイテムはありません",
+    "まだ商品を購入していません",
+    "目前沒有商品",
+    "Library is empty",
+  ]) {
     assert.doesNotThrow(() => assertLibraryPage({ ...valid, text }));
+  }
+  for (const text of ["非公開", "비공개 상품", "Private", "Unpublished", "非公开"]) {
+    assert.doesNotThrow(() => assertLibraryPage({ ...valid, text, page: 1 }));
+    assert.doesNotThrow(() => assertLibraryPage({ ...valid, text, page: 2 }));
   }
   assert.doesNotThrow(() => assertLibraryPage({ ...valid, itemCount: 2 }));
   for (const invalid of [
@@ -301,10 +315,90 @@ test("라이브러리의 정상 빈 목록만 허용하고 점검·구조 변경
     { hasMain: false, itemCount: 2 },
     { text: "Please try again later" },
     { text: "No items available during maintenance" },
+    { text: "非公開 maintenance" },
+    { text: "Some unrecognized card markup without links" },
     { text: "Library is empty", page: 2 },
   ]) {
     assert.throws(() => assertLibraryPage({ ...valid, ...invalid }), { code: "LIBRARY_PARSE_FAILED" });
   }
+});
+
+test("비공개 상품만 있는 무료 다운로드 페이지가 있어도 전체 동기화가 중단되지 않고 다음 페이지와 구매 목록을 저장한다", async (t) => {
+  const pages = new Map([
+    ["https://accounts.booth.pm/library?page=1", {
+      title: "ライブラリ - BOOTH",
+      text: "Paid Jacket",
+      items: [{ href: "https://booth.pm/ja/items/101", title: "Paid Jacket" }],
+      links: [],
+    }],
+    ["https://accounts.booth.pm/library/gifts?page=1", {
+      title: "ライブラリ - BOOTH",
+      text: "ギフトはありません。",
+      items: [],
+      links: [],
+    }],
+    ["https://accounts.booth.pm/library/free_downloads?page=1", {
+      title: "ライブラリ - BOOTH",
+      text: "非公開 非公開 非公開",
+      items: [],
+      links: ["/library/free_downloads?page=1", "/library/free_downloads?page=2"],
+    }],
+    ["https://accounts.booth.pm/library/free_downloads?page=2", {
+      title: "ライブラリ - BOOTH",
+      text: "Public Free Pack",
+      items: [{ href: "https://booth.pm/ja/items/202", title: "Public Free Pack" }],
+      links: ["/library/free_downloads?page=1", "/library/free_downloads?page=2"],
+    }],
+  ]);
+
+  replaceGlobal(t, "DOMParser", class {
+    parseFromString(pageUrl) {
+      const fixture = pages.get(pageUrl);
+      const itemAnchors = fixture.items.map(({ href, title }) => {
+        const card = {
+          tagName: "DIV",
+          parentElement: { tagName: "BODY" },
+          querySelector: () => null,
+          querySelectorAll: () => [],
+        };
+        return {
+          textContent: title,
+          parentElement: card,
+          getAttribute: (name) => name === "href" ? href : null,
+        };
+      });
+      const navAnchors = fixture.links.map((href) => ({
+        getAttribute: (name) => name === "href" ? href : null,
+      }));
+      const main = {
+        textContent: fixture.text,
+        querySelectorAll: (selector) => selector === 'a[href*="/items/"]' ? itemAnchors : [],
+      };
+      return {
+        querySelector: (selector) => {
+          if (selector === "title") return { textContent: fixture.title };
+          if (selector === "main") return main;
+          return null;
+        },
+        querySelectorAll: (selector) => {
+          if (selector === 'a[href*="/items/"]') return itemAnchors;
+          if (selector === "a[href]") return [...itemAnchors, ...navAnchors];
+          return [];
+        },
+      };
+    }
+  });
+  replaceGlobal(t, "fetch", async (url) => ({
+    url,
+    ok: true,
+    headers: { get: () => null },
+    text: async () => url,
+  }));
+
+  const result = await syncBoothLibrary();
+  assert.deepEqual(result.items.map((item) => item.productId), ["101", "202"]);
+  assert.deepEqual(result.items[0].sources, ["purchased"]);
+  assert.deepEqual(result.items[1].sources, ["free"]);
 });
 
 test("실제 라이브러리 파서는 비정상 200 응답을 빈 동기화 결과로 돌려주지 않는다", (t) => {

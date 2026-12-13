@@ -7,7 +7,7 @@ import {
   isProductSupportIndexFresh,
   loadBoothDownloadOptions,
 } from "../src/booth.js";
-import { mergeSupportIndex } from "../src/domain.js";
+import { mergeSupportIndex, mergeSyncedItems } from "../src/domain.js";
 
 // Shape of BOOTH's public item JSON for an item with a free variation and
 // paid "support" variations (only the free one carries downloadable files).
@@ -97,4 +97,18 @@ test("지원 아바타 확인 때 무료 상품의 파일명을 채워 검색되
   // File names from a library page always win over the JSON copy.
   const purchased = { ...free, downloadFiles: [{ label: "Library.zip", detail: "" }] };
   assert.deepEqual(mergeSupportIndex([purchased], result.items)[0].downloadFiles, purchased.downloadFiles);
+
+  // Full sync keeps previously indexed free-item files so they stay searchable and fresh.
+  const previousState = {
+    items: [result.items[0]],
+    folders: [],
+    favorites: [],
+    assignments: {},
+  };
+  const resynced = mergeSyncedItems(previousState, [free], "2026-10-22T00:00:00Z");
+  assert.deepEqual(resynced.items[0].downloadFiles, [{ label: "Sample_v1.01.zip", detail: "16.4 MB" }]);
+  assert.equal(isProductSupportIndexFresh(resynced.items[0], now), true);
+  // If a library page now lists files (e.g. item was also purchased), those replace the cached JSON copy.
+  const resyncedWithPurchased = mergeSyncedItems(previousState, [purchased], "2026-10-22T00:00:00Z");
+  assert.deepEqual(resyncedWithPurchased.items[0].downloadFiles, purchased.downloadFiles);
 });

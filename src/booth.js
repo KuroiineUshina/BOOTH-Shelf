@@ -279,9 +279,11 @@ export function getPageNumber(href, sourcePath, baseUrl = BOOTH_ACCOUNTS_ORIGIN)
 
 export function assertLibraryPage({ title, hasMain, itemCount, text, page = 1 }) {
   const libraryTitle = /(?:library|라이브러리|ライブラリ|資料庫|资源库)/iu.test(title || "");
-  const explicitEmpty = /(?:no\s+(?:(?:purchased|downloaded|available|received)\s+)?(?:items?|products?|gifts?|downloads?)\b|nothing\s+(?:here|purchased|received)|(?:haven['’]?t|have\s+not)\s+(?:purchased|received|downloaded)|(?:상품|선물|기프트|다운로드)[^.!?\n]{0,60}(?:없습니다|없어요|없음)|(?:商品|ギフト|ダウンロード)[^。\n]{0,60}(?:ありません|ない|ありませんでした)|(?:library|collection)\s+is\s+empty)/iu.test(text || "");
+  const explicitEmpty = /(?:no\s+(?:(?:purchased|downloaded|available|received)\s+)?(?:items?|products?|gifts?|downloads?)\b|nothing\s+(?:here|purchased|received)|(?:haven['’]?t|have\s+not)\s+(?:purchased|received|downloaded)|(?:상품|선물|기프트|다운로드|내역)[^.!?\n]{0,60}(?:없습니다|없어요|없음)|(?:商品|アイテム|ギフト|ダウンロード)[^。\n]{0,60}(?:ありません|ない|いません|ありませんでした)|(?:沒有|没有|尚未|還沒有|还没有)[^。.\n]{0,40}(?:商品|禮物|礼物|下載|下载|項目|项目)|(?:library|collection)\s+is\s+empty)/iu.test(text || "");
+  const privateItems = /(?:非公開|非公开|未公開|未公开|不公開|不公开|公開停止|公開終了|削除済み|削除された商品|비공개|공개\s*중지|공개\s*종료|삭제된\s*상품|已刪除|已删除|\b(?:private|unpublished|not\s+published|deleted\s+item)\b)/iu.test(text || "");
   const unavailable = /(?:maintenance|メンテナンス|점검|service\s+unavailable|temporarily\s+unavailable|try\s+again|잠시\s*후|再試行|captcha|checking\s+your\s+browser)/iu.test(text || "");
-  if (!libraryTitle || !hasMain || (!itemCount && (!explicitEmpty || unavailable || page > 1))) {
+  const validEmptyPage = !unavailable && ((page === 1 && explicitEmpty) || privateItems);
+  if (!libraryTitle || !hasMain || (!itemCount && !validEmptyPage)) {
     const error = new Error(t("BOOTH 라이브러리 화면을 확인하지 못했어요. 기존 데이터는 유지됩니다."));
     error.code = "LIBRARY_PARSE_FAILED";
     throw error;

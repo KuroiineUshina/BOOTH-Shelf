@@ -659,13 +659,25 @@ export function mergeSyncedItems(previousState, items, syncedAt) {
   const previousItems = new Map(previousState.items.map((item) => [item.key, item]));
   const mergedItems = items.map((item) => {
     const previous = previousItems.get(item.key);
-    if (!previous?.supportIndexedAt) return item;
+    if (!previous) return item;
+    // Free items have no file list on the library page; keep files already read from item JSON.
+    const preserveFreeDownloads = itemHasSource(item, "free")
+      && !item.downloadFiles?.length
+      && Boolean(previous.downloadFiles?.length);
+    if (!previous.supportIndexedAt && !preserveFreeDownloads) return item;
     return {
       ...item,
-      supportedAvatarIds: [...(previous.supportedAvatarIds || [])],
-      supportIndexedAt: previous.supportIndexedAt,
-      supportIndexVersion: previous.supportIndexVersion,
-      productCategory: previous.productCategory ?? null,
+      ...(previous.supportIndexedAt
+        ? {
+          supportedAvatarIds: [...(previous.supportedAvatarIds || [])],
+          supportIndexedAt: previous.supportIndexedAt,
+          supportIndexVersion: previous.supportIndexVersion,
+          productCategory: previous.productCategory ?? null,
+        }
+        : {}),
+      ...(preserveFreeDownloads
+        ? { downloadFiles: previous.downloadFiles.map((file) => ({ ...file })) }
+        : {}),
     };
   });
   const keys = new Set(mergedItems.map((item) => item.key));

@@ -77,14 +77,21 @@ jobs:
             "dist/booth-shelf-mcp-${version}.tgz"
           )
 
+          prerelease_args=()
+          if [[ "$version" == *-* ]]; then
+            prerelease_args+=(--prerelease)
+          fi
+
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
             gh release edit "$GITHUB_REF_NAME" \
               --title "BOOTH Shelf ${GITHUB_REF_NAME}" \
-              --notes-file "$notes_file"
+              --notes-file "$notes_file" \
+              "${prerelease_args[@]}"
           else
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
               --verify-tag \
               --notes-file "$notes_file" \
-              --title "BOOTH Shelf ${GITHUB_REF_NAME}"
+              --title "BOOTH Shelf ${GITHUB_REF_NAME}" \
+              "${prerelease_args[@]}"
           fi
