@@ -11,8 +11,9 @@ test("Manifest V3 진입점과 프로젝트 자산이 모두 존재한다", asyn
   const packageJson = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(packageJson.version, manifest.version);
-  assert.equal(manifest.version_name, manifest.version);
+  const escapedNumericVersion = manifest.version.replaceAll(".", "\\.");
+  assert.match(manifest.version_name, new RegExp(`^${escapedNumericVersion}(?:-[0-9A-Za-z.-]+)?$`));
+  assert.equal(packageJson.version, manifest.version_name);
   assert.deepEqual(manifest.permissions, ["storage", "unlimitedStorage"]);
   assert.equal(manifest.host_permissions, undefined);
   // AI connection permissions are optional: existing installs are not disabled.
@@ -84,7 +85,7 @@ test("Manifest V3 진입점과 프로젝트 자산이 모두 존재한다", asyn
   assert.match(dashboard, /id="confirm-dialog-eyebrow"/);
   assert.match(dashboard, /id="confirm-dialog-title"/);
   assert.match(dashboard, /id="confirm-submit"/);
-  const escapedVersion = manifest.version.replaceAll(".", "\\.");
+  const escapedVersion = manifest.version_name.replaceAll(".", "\\.");
   assert.match(dashboard, new RegExp(`id="service-version"[^>]*aria-label="버전 ${escapedVersion}"`));
   assert.match(dashboard, new RegExp(`<strong>${escapedVersion}</strong>`));
   assert.match(dashboard, /id="theme-toggle"/);
@@ -117,6 +118,7 @@ test("Manifest V3 진입점과 프로젝트 자산이 모두 존재한다", asyn
   assert.match(dashboard, /class="brand-mark" src="assets\/icon128\.png"/);
   assert.match(dashboard, /<img src="assets\/kofi\/kofi-cup\.png" alt="" aria-hidden="true">/);
 
+  const isPrerelease = manifest.version_name !== manifest.version;
   const [
     app,
     booth,
@@ -141,8 +143,10 @@ test("Manifest V3 진입점과 프로젝트 자산이 모두 존재한다", asyn
     readFile(path.join(root, "assets/kofi/kofi-cup.png")),
     readFile(path.join(root, "assets/gift/gift-ribbon-corner.png")),
     readFile(path.join(root, ".github/workflows/release.yml"), "utf8"),
-    readFile(path.join(root, `store-assets/RELEASE_NOTES_${manifest.version}.md`), "utf8"),
-    readFile(path.join(root, `store-assets/TWITTER_POST_${manifest.version}.md`), "utf8"),
+    readFile(path.join(root, `store-assets/RELEASE_NOTES_${manifest.version_name}.md`), "utf8"),
+    isPrerelease
+      ? Promise.resolve(null)
+      : readFile(path.join(root, `store-assets/TWITTER_POST_${manifest.version_name}.md`), "utf8"),
   ]);
   const legacyIconGlyphs = /[×▦▣◇☆★＋▰▱□♥↗☰⌕☀☾↻↕←↓›]/u;
   assert.doesNotMatch(`${dashboard}\n${app}`, legacyIconGlyphs);
@@ -220,11 +224,13 @@ test("Manifest V3 진입점과 프로젝트 자산이 모두 존재한다", asyn
   assert.match(releaseWorkflow, /gh release upload[^]*--clobber/);
   assert.doesNotMatch(releaseWorkflow, /sha256sum|\.zip\.sha256/);
   assert.doesNotMatch(releaseWorkflow, /assets\/pretendard|assets\/ibm-plex|assets\/gmarket-sans/);
-  assert.ok(releaseNotes.includes(manifest.version));
-  assert.ok(twitterPost.includes(manifest.version));
-  assert.match(twitterPost, /#BOOTH_Shelf/);
-  assert.match(twitterPost, /chromewebstore\.google\.com\/detail\/aibjhdieagkjmcodaiopaklonjbdmbpj/);
-  assert.doesNotMatch(twitterPost, /Shift 다중선택|^#BOOTH$/m);
+  assert.ok(releaseNotes.includes(manifest.version_name));
+  if (!isPrerelease) {
+    assert.ok(twitterPost.includes(manifest.version_name));
+    assert.match(twitterPost, /#BOOTH_Shelf/);
+    assert.match(twitterPost, /chromewebstore\.google\.com\/detail\/aibjhdieagkjmcodaiopaklonjbdmbpj/);
+    assert.doesNotMatch(twitterPost, /Shift 다중선택|^#BOOTH$/m);
+  }
   assert.match(app, /new IntersectionObserver/);
   assert.match(app, /loadNextResultPage/);
   assert.match(app, /className: "item-visual-header"/);
