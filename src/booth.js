@@ -277,12 +277,24 @@ export function getPageNumber(href, sourcePath, baseUrl = BOOTH_ACCOUNTS_ORIGIN)
   }
 }
 
-export function assertLibraryPage({ title, hasMain, itemCount, text, page = 1 }) {
+// A withheld (非公開) item has no product link; BOOTH shows it as a card with a
+// small badge whose whole text is the label below.
+const PRIVATE_ITEM_BADGE_PATTERN = /^(?:非公開|非公开|未公開|未公开|비공개|private|この商品は非公開です)$/iu;
+
+export function countPrivateItemBadges(root) {
+  if (!root?.querySelectorAll) return 0;
+  return Array.from(root.querySelectorAll("*"))
+    .filter((node) => !node.children?.length && PRIVATE_ITEM_BADGE_PATTERN.test(normalizeText(node.textContent)))
+    .length;
+}
+
+export function assertLibraryPage({ title, hasMain, itemCount, privateItemCount = 0, text, page = 1 }) {
   const libraryTitle = /(?:library|라이브러리|ライブラリ|資料庫|资源库)/iu.test(title || "");
   const explicitEmpty = /(?:no\s+(?:(?:purchased|downloaded|available|received)\s+)?(?:items?|products?|gifts?|downloads?)\b|nothing\s+(?:here|purchased|received)|(?:haven['’]?t|have\s+not)\s+(?:purchased|received|downloaded)|(?:상품|선물|기프트|다운로드|내역)[^.!?\n]{0,60}(?:없습니다|없어요|없음)|(?:商品|アイテム|ギフト|ダウンロード)[^。\n]{0,60}(?:ありません|ない|いません|ありませんでした)|(?:沒有|没有|尚未|還沒有|还没有)[^。.\n]{0,40}(?:商品|禮物|礼物|下載|下载|項目|项目)|(?:library|collection)\s+is\s+empty)/iu.test(text || "");
-  const privateItems = /(?:非公開|非公开|未公開|未公开|不公開|不公开|公開停止|公開終了|削除済み|削除された商品|비공개|공개\s*중지|공개\s*종료|삭제된\s*상품|已刪除|已删除|\b(?:private|unpublished|not\s+published|deleted\s+item)\b)/iu.test(text || "");
   const unavailable = /(?:maintenance|メンテナンス|점검|service\s+unavailable|temporarily\s+unavailable|try\s+again|잠시\s*후|再試行|captcha|checking\s+your\s+browser)/iu.test(text || "");
-  const validEmptyPage = !unavailable && ((page === 1 && explicitEmpty) || privateItems);
+  // A page whose cards are all withheld items is a real library page; any
+  // other page without products is accepted only when BOOTH says it is empty.
+  const validEmptyPage = !unavailable && ((page === 1 && explicitEmpty) || privateItemCount > 0);
   if (!libraryTitle || !hasMain || (!itemCount && !validEmptyPage)) {
     const error = new Error(t("BOOTH 라이브러리 화면을 확인하지 못했어요. 기존 데이터는 유지됩니다."));
     error.code = "LIBRARY_PARSE_FAILED";
@@ -350,6 +362,7 @@ export function parseBoothLibraryPage(html, { source, page, pageUrl }) {
     title: documentNode.querySelector("title")?.textContent,
     hasMain: Boolean(main),
     itemCount: items.length,
+    privateItemCount: items.length ? 0 : countPrivateItemBadges(main),
     text: main?.textContent,
     page,
   });
