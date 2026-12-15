@@ -305,17 +305,25 @@ test("라이브러리의 정상 빈 목록만 허용하고 점검·구조 변경
   ]) {
     assert.doesNotThrow(() => assertLibraryPage({ ...valid, text }));
   }
-  for (const text of ["非公開", "비공개 상품", "Private", "Unpublished", "非公开"]) {
-    assert.doesNotThrow(() => assertLibraryPage({ ...valid, text, page: 1 }));
-    assert.doesNotThrow(() => assertLibraryPage({ ...valid, text, page: 2 }));
+  // Cards of withheld items carry a badge; any page made only of them is real.
+  for (const page of [1, 2]) {
+    assert.doesNotThrow(() => assertLibraryPage({ ...valid, text: "非公開 ダミー衣装", privateItemCount: 3, page }));
   }
+  // The word alone somewhere in the page is not enough, e.g. on a notice or error page.
+  for (const text of ["非公開", "비공개 상품", "Private", "Unpublished", "非公开", "この商品は非公開になりました"]) {
+    assert.throws(() => assertLibraryPage({ ...valid, text, page: 2 }), { code: "LIBRARY_PARSE_FAILED" });
+  }
+  assert.throws(
+    () => assertLibraryPage({ ...valid, text: "非公開 メンテナンス中です", privateItemCount: 1 }),
+    { code: "LIBRARY_PARSE_FAILED" },
+  );
   assert.doesNotThrow(() => assertLibraryPage({ ...valid, itemCount: 2 }));
   for (const invalid of [
     { title: "Maintenance - BOOTH", text: "Library is empty" },
     { hasMain: false, itemCount: 2 },
     { text: "Please try again later" },
     { text: "No items available during maintenance" },
-    { text: "非公開 maintenance" },
+    { text: "非公開 maintenance", privateItemCount: 1 },
     { text: "Some unrecognized card markup without links" },
     { text: "Library is empty", page: 2 },
   ]) {
@@ -339,7 +347,8 @@ test("비공개 상품만 있는 무료 다운로드 페이지가 있어도 전�
     }],
     ["https://accounts.booth.pm/library/free_downloads?page=1", {
       title: "ライブラリ - BOOTH",
-      text: "非公開 非公開 非公開",
+      text: "非公開 ダミー衣装 非公開 ダミー小物 非公開 ダミー髪",
+      badges: ["非公開", "非公開", "非公開"],
       items: [],
       links: ["/library/free_downloads?page=1", "/library/free_downloads?page=2"],
     }],
@@ -370,9 +379,14 @@ test("비공개 상품만 있는 무료 다운로드 페이지가 있어도 전�
       const navAnchors = fixture.links.map((href) => ({
         getAttribute: (name) => name === "href" ? href : null,
       }));
+      const badgeNodes = (fixture.badges || []).map((label) => ({ textContent: label, children: [] }));
       const main = {
         textContent: fixture.text,
-        querySelectorAll: (selector) => selector === 'a[href*="/items/"]' ? itemAnchors : [],
+        querySelectorAll: (selector) => {
+          if (selector === 'a[href*="/items/"]') return itemAnchors;
+          if (selector === "*") return badgeNodes;
+          return [];
+        },
       };
       return {
         querySelector: (selector) => {
