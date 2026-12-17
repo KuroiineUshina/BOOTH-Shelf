@@ -1,6 +1,6 @@
 {
   "name": "booth-shelf-extension",
-  "version": "1.0.14",
+  "version": "1.0.14-beta.2",
   "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",
