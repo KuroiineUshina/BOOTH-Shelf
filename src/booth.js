@@ -302,6 +302,53 @@ export function assertLibraryPage({ title, hasMain, itemCount, privateItemCount 
   }
 }
 
+const LIBRARY_THUMBNAIL_SELECTOR = "img.l-library-item-thumbnail";
+
+function itemIdsIn(node, baseUrl) {
+  return new Set(
+    Array.from(node.querySelectorAll('a[href*="/items/"]'))
+      .map((anchor) => extractProductId(anchor.getAttribute("href"), baseUrl))
+      .filter(Boolean),
+  );
+}
+
+function thumbnailProductId(image) {
+  const source = image.getAttribute("src") || image.getAttribute("data-src") || "";
+  return source.match(/\/i\/(\d+)\//)?.[1] || "";
+}
+
+// The product of a library thumbnail whose image address names none: the one
+// product linked from the largest box around it that holds no other thumbnail.
+function thumbnailCardProductId(image, main, baseUrl) {
+  let ids = new Set();
+  let node = image.parentElement;
+  while (node && node !== main) {
+    if (node.querySelectorAll(LIBRARY_THUMBNAIL_SELECTOR).length > 1) break;
+    const nodeIds = itemIdsIn(node, baseUrl);
+    if (nodeIds.size > 1) break;
+    ids = nodeIds;
+    node = node.parentElement;
+  }
+  return [...ids][0] || "";
+}
+
+// Every library card carries a library thumbnail. When the page has them, links
+// to other products inside <main> (any other section) are not library items, so a
+// product the user never got is not read as owned. Pages without library
+// thumbnails keep reading every product link.
+function libraryItemAnchors(main, baseUrl) {
+  if (!main) return [];
+  const anchors = Array.from(main.querySelectorAll('a[href*="/items/"]'));
+  const thumbnails = Array.from(main.querySelectorAll(LIBRARY_THUMBNAIL_SELECTOR));
+  const libraryIds = new Set(
+    thumbnails
+      .map((image) => thumbnailProductId(image) || thumbnailCardProductId(image, main, baseUrl))
+      .filter(Boolean),
+  );
+  if (!libraryIds.size) return anchors;
+  return anchors.filter((anchor) => libraryIds.has(extractProductId(anchor.getAttribute("href"), baseUrl)));
+}
+
 export function parseBoothLibraryPage(html, { source, page, pageUrl }) {
   if (typeof DOMParser === "undefined") {
     throw new Error(t("이 환경에서는 BOOTH 페이지를 분석할 수 없습니다."));
@@ -316,7 +363,7 @@ export function parseBoothLibraryPage(html, { source, page, pageUrl }) {
 
   const seen = new Set();
   const items = [];
-  const itemAnchors = Array.from(main?.querySelectorAll('a[href*="/items/"]') || []);
+  const itemAnchors = libraryItemAnchors(main, pageUrl);
 
   for (const anchor of itemAnchors) {
     const href = anchor.getAttribute("href");

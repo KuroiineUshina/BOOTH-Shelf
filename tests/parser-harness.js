@@ -140,6 +140,28 @@ const avatarProductFixture = `
   </head><body><h1>オリジナル3Dモデル「海咲-Misaki-」</h1></body></html>
 `;
 
+// A free downloads page whose <main> also links products the user never got
+// (for example a recommendation block). Only library cards count.
+const strayLinkFixture = `
+  <!doctype html>
+  <html>
+    <head><title>ライブラリ - BOOTH</title></head>
+    <body>
+      <main>
+        <div class="bg-white">
+          <a href="https://booth.pm/ja/items/303"><img class="l-library-item-thumbnail" src="https://booth.pximg.net/c/72x72/x/i/303/a.jpg" alt=""></a>
+          <a href="https://booth.pm/items/303">無料素材</a>
+          <a href="https://booth.pm/ja/items/707">対応アバター</a>
+        </div>
+        <section>
+          <a href="https://booth.pm/ja/items/909"><img src="https://booth.pximg.net/c/150x150/x/i/909/b.jpg" alt=""></a>
+          <a href="https://booth.pm/ja/items/909">有料の商品</a>
+        </section>
+      </main>
+    </body>
+  </html>
+`;
+
 try {
   const result = parseBoothLibraryPage(fixture, {
     source: "purchased",
@@ -147,6 +169,11 @@ try {
     pageUrl: "https://accounts.booth.pm/library?page=1",
   });
   const freeResult = parseBoothLibraryPage(fixture, {
+    source: "free",
+    page: 1,
+    pageUrl: "https://accounts.booth.pm/library/free_downloads?page=1",
+  });
+  const strayResult = parseBoothLibraryPage(strayLinkFixture, {
     source: "free",
     page: 1,
     pageUrl: "https://accounts.booth.pm/library/free_downloads?page=1",
@@ -198,6 +225,7 @@ try {
       && result.items[1].productUrl === "https://booth.pm/ja/items/202"
       && freeResult.items.length === 2
       && freeResult.items.every((item) => item.sources.includes("free"))
+      && strayResult.items.map((item) => item.productId).join(",") === "303"
       && downloads.found
       && downloads.options.length === 3
       && downloads.options[0].label === "avatar_package_v2.zip"
@@ -227,6 +255,7 @@ try {
     first: result.items[0],
     second: result.items[1],
     freeResult,
+    strayResult,
     downloads,
     orders,
     orderDetail,
