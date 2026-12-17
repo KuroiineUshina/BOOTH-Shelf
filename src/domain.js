@@ -28,6 +28,46 @@ export function itemHasSource(item, source) {
   return sources.includes(source);
 }
 
+// Only the free downloads library lists the item: not bought, not received as a gift.
+export function isFreeOnlyItem(item) {
+  return itemHasSource(item, "free")
+    && !itemHasSource(item, "purchased")
+    && !itemHasSource(item, "gift");
+}
+
+function isHiddenFreeItem(item, hiddenKeys) {
+  return hiddenKeys.has(item?.key) && isFreeOnlyItem(item);
+}
+
+// Removes the chosen free-only items from the shelf and remembers their keys so a
+// later sync leaves them out. Bought or gifted items are never removed this way.
+export function hideFreeItems(state, itemKeys) {
+  const requested = new Set(Array.isArray(itemKeys) ? itemKeys : []);
+  const removedKeys = state.items
+    .filter((item) => requested.has(item.key) && isFreeOnlyItem(item))
+    .map((item) => item.key);
+  if (!removedKeys.length) return { state, hiddenCount: 0 };
+  const removed = new Set(removedKeys);
+  const hiddenItemKeys = [...new Set([...(state.hiddenItemKeys || []), ...removedKeys])];
+  return {
+    hiddenCount: removedKeys.length,
+    state: {
+      ...state,
+      items: state.items.filter((item) => !removed.has(item.key)),
+      hiddenItemKeys,
+      favorites: state.favorites.filter((key) => !removed.has(key)),
+      assignments: Object.fromEntries(
+        Object.entries(state.assignments).filter(([key]) => !removed.has(key)),
+      ),
+    },
+  };
+}
+
+// Forgets the removed free items; the next full sync brings them back.
+export function forgetHiddenItems(state) {
+  return { ...state, hiddenItemKeys: [] };
+}
+
 export function getItemFolderIds(assignments, itemKey) {
   const value = assignments?.[itemKey];
   if (Array.isArray(value)) {
@@ -654,10 +694,15 @@ export function getFolderPath(folders, folderId) {
 }
 
 // A fresh sync replaces the item list but keeps favorites, folder placement and
-// the avatar-support index of items that are still owned.
+// the avatar-support index of items that are still owned. Free items the user
+// removed from the shelf stay out unless they are now bought or gifted.
 export function mergeSyncedItems(previousState, items, syncedAt) {
   const previousItems = new Map(previousState.items.map((item) => [item.key, item]));
-  const mergedItems = items.map((item) => {
+  const hiddenKeys = new Set(previousState.hiddenItemKeys || []);
+  const keptItems = hiddenKeys.size
+    ? items.filter((item) => !isHiddenFreeItem(item, hiddenKeys))
+    : items;
+  const mergedItems = keptItems.map((item) => {
     const previous = previousItems.get(item.key);
     if (!previous) return item;
     // Free items have no file list on the library page; keep files already read from item JSON.

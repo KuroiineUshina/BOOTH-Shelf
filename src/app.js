@@ -8,8 +8,11 @@ import {
   deleteFolderAndPromote,
   filterItems,
   folderDepth,
+  forgetHiddenItems,
   getFolderPath,
   getItemFolderIds,
+  hideFreeItems,
+  isFreeOnlyItem,
   itemHasSource,
   matchingDownloadFiles,
   mergeSupportIndex,
@@ -124,6 +127,7 @@ const ui = {
   calculatingSpending: false,
 };
 const selectedItemKeys = new Set();
+let visibleFreeItemKeys = [];
 const sortSwitchAnimationTimers = new WeakMap();
 const sidebarResize = {
   active: false,
@@ -175,6 +179,8 @@ const refs = Object.fromEntries(
     "sort-kind-value", "sort-direction-toggle", "sort-direction-value", "sync-panel",
     "sync-message", "sync-detail", "sync-progress", "login-link",
     "result-summary", "selection-summary", "selection-count", "selection-clear",
+    "selection-hide-free", "select-free-items",
+    "hidden-free-summary", "hidden-free-count", "restore-hidden-free",
     "item-grid", "empty-state",
     "empty-title", "empty-description", "empty-sync-button",
     "empty-login-link", "load-more-sentinel", "toast", "context-menu",
@@ -629,6 +635,7 @@ function syncSidebarAccessibility() {
 }
 
 function openSettingsDialog() {
+  renderHiddenFreeSummary();
   refs["settings-dialog"].showModal();
   void renderAiBridgeStatus({ reconnect: true });
 }
@@ -1167,7 +1174,9 @@ function createCard(item, index) {
   }
 
   const isGift = itemHasSource(item, "gift");
-  const isFree = itemHasSource(item, "free");
+  // Bought or gifted items can also sit in the free downloads library (a free
+  // variation); only items the user got for free alone are marked free.
+  const isFree = isFreeOnlyItem(item);
   const assignedFolderIds = getItemFolderIds(state.assignments, item.key);
   if (isGift) {
     visual.append(element("span", {
@@ -1198,7 +1207,7 @@ function createCard(item, index) {
   selectButton.append(element("span", { className: "selection-check", attrs: { "aria-hidden": "true" } }));
   visualControls.append(selectButton);
   const visualHeader = element("div", { className: "item-visual-header" });
-  if (isFree && !isGift) {
+  if (isFree) {
     visualHeader.append(element("span", {
       className: "source-badge source-free",
       text: t("무료"),
@@ -1358,6 +1367,77 @@ function syncSelectionUI() {
   if (refs["selection-summary"].hidden !== selectionIsEmpty) {
     refs["selection-summary"].hidden = selectionIsEmpty;
   }
+  const selectedFreeCount = selectedFreeItemKeys().length;
+  refs["selection-hide-free"].hidden = selectedFreeCount === 0;
+  const unselectedVisibleFree = visibleFreeItemKeys.filter((itemKey) => !selectedItemKeys.has(itemKey));
+  refs["select-free-items"].hidden = unselectedVisibleFree.length === 0;
+}
+
+function selectedFreeItemKeys() {
+  return [...selectedItemKeys].filter((itemKey) => isFreeOnlyItem(findItem(itemKey)));
+}
+
+function selectVisibleFreeItems() {
+  let added = 0;
+  for (const itemKey of visibleFreeItemKeys) {
+    const card = findRenderedCard(itemKey);
+    if (!card || card.classList.contains("is-flipped") || selectedItemKeys.has(itemKey)) continue;
+    selectedItemKeys.add(itemKey);
+    added += 1;
+  }
+  syncSelectionUI();
+  if (added) showToast(t("무료 상품 {count}개를 선택했어요.", { count: formatCount(added) }));
+}
+
+function openHideFreeConfirmation() {
+  const freeKeys = selectedFreeItemKeys();
+  if (!freeKeys.length) return;
+  const keptCount = selectedItemKeys.size - freeKeys.length;
+  ui.confirmDeleteType = "hide-free";
+  ui.confirmHideFreeKeys = freeKeys;
+  refs["confirm-dialog-eyebrow"].textContent = t("무료 상품 지우기");
+  refs["confirm-dialog-title"].textContent = t("선택한 무료 상품을 목록에서 지울까요?");
+  refs["confirm-submit"].textContent = t("목록에서 지우기");
+  const copy = [
+    t("무료 상품 {count}개를 BOOTH Shelf 목록에서 지웁니다. BOOTH 무료 다운로드함에서는 지워지지 않고, 다음 동기화 때도 다시 불러오지 않아요. 넣어 둔 폴더와 즐겨찾기도 함께 풀립니다.", {
+      count: formatCount(freeKeys.length),
+    }),
+  ];
+  if (keptCount > 0) {
+    copy.push(t("구매했거나 선물받은 상품 {count}개는 그대로 둡니다.", { count: formatCount(keptCount) }));
+  }
+  copy.push(t("설정의 데이터 관리에서 언제든 다시 불러올 수 있어요."));
+  refs["confirm-copy"].textContent = copy.join(" ");
+  refs["confirm-dialog"].showModal();
+}
+
+async function confirmHideFreeItems() {
+  const itemKeys = ui.confirmHideFreeKeys || [];
+  ui.confirmHideFreeKeys = [];
+  let hiddenCount = 0;
+  await persistState((latest) => {
+    const result = hideFreeItems(latest, itemKeys);
+    hiddenCount = result.hiddenCount;
+    return result.state;
+  });
+  for (const itemKey of itemKeys) selectedItemKeys.delete(itemKey);
+  refs["confirm-dialog"].close();
+  renderPreservingViewport();
+  showToast(hiddenCount
+    ? t("무료 상품 {count}개를 목록에서 지웠어요.", { count: formatCount(hiddenCount) })
+    : t("지울 무료 상품이 없어요."));
+}
+
+function renderHiddenFreeSummary() {
+  const count = state.hiddenItemKeys?.length || 0;
+  refs["hidden-free-summary"].hidden = count === 0;
+  refs["hidden-free-count"].textContent = t("목록에서 지운 무료 상품 {count}개", { count: formatCount(count) });
+}
+
+async function restoreHiddenFreeItems() {
+  await persistState((latest) => forgetHiddenItems(latest));
+  renderHiddenFreeSummary();
+  showToast(t("지운 무료 상품을 다음 전체 동기화 때 다시 불러와요."));
 }
 
 function clearItemSelection() {
@@ -1945,6 +2025,7 @@ function reconcileCards(visible, { animateLayout = false } = {}) {
 function renderItems({ reconcile = false, animateLayout = false } = {}) {
   const results = currentResults();
   const visible = results.slice(0, ui.visibleLimit);
+  visibleFreeItemKeys = visible.filter(isFreeOnlyItem).map((item) => item.key);
   pruneItemSelection(new Set(visible.map((item) => item.key)));
   const noStoredItems = state.items.length === 0;
   const noResults = !noStoredItems && results.length === 0;
@@ -2879,6 +2960,10 @@ function openCategoryDeleteConfirmation(categoryId = ui.selectedCategoryId) {
 async function confirmDelete(event) {
   event.preventDefault();
   try {
+    if (ui.confirmDeleteType === "hide-free") {
+      await confirmHideFreeItems();
+      return;
+    }
     if (ui.confirmDeleteType === "category") {
       const selectedCategory = getSelectedCategory();
       if (!selectedCategory) return;
@@ -3293,6 +3378,13 @@ function bindEvents() {
   refs["sync-button"].addEventListener("click", syncLibrary);
   refs["empty-sync-button"].addEventListener("click", syncLibrary);
   refs["selection-clear"].addEventListener("click", clearItemSelection);
+  refs["selection-hide-free"].addEventListener("click", openHideFreeConfirmation);
+  refs["select-free-items"].addEventListener("click", selectVisibleFreeItems);
+  refs["restore-hidden-free"].addEventListener("click", () => {
+    void restoreHiddenFreeItems().catch((error) => {
+      showToast(t("저장하지 못했어요: {message}", { message: t(error.message) }), "error");
+    });
+  });
   refs["item-grid"].addEventListener("click", (event) => {
     if (Date.now() < itemDrag.suppressClickUntil) {
       event.preventDefault();

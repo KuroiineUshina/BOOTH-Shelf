@@ -56,6 +56,7 @@ export const DEFAULT_STATE = Object.freeze({
   folders: [],
   favorites: [],
   assignments: {},
+  hiddenItemKeys: [],
   lastSyncedAt: null,
 });
 
@@ -67,6 +68,7 @@ function cloneDefaultState() {
     folders: [],
     favorites: [],
     assignments: {},
+    hiddenItemKeys: [],
   };
 }
 
@@ -344,6 +346,23 @@ function normalizeStoredItemKey(value) {
   return match ? `product:${match[1]}` : null;
 }
 
+// Keys of free items the user removed from the shelf. The items themselves are
+// gone, so the keys are kept without checking them against the item list.
+function sanitizeHiddenItemKeys(value) {
+  const keys = new Set();
+  for (const storedKey of Array.isArray(value) ? value : []) {
+    if (keys.size >= MAX_STORED_ITEMS) break;
+    const key = normalizeStoredItemKey(storedKey);
+    if (key) keys.add(key);
+  }
+  return [...keys];
+}
+
+function isFreeOnlyStoredItem(item) {
+  const sources = item.sources?.length ? item.sources : [item.source];
+  return sources.includes("free") && !sources.includes("purchased") && !sources.includes("gift");
+}
+
 function sanitizeCategories(value) {
   if (!Array.isArray(value)) return [];
   const categories = [];
@@ -418,7 +437,10 @@ function sanitizeFolders(value, categories = []) {
 
 export function sanitizeState(value) {
   const state = isRecord(value) ? value : {};
-  const items = sanitizeItems(state.items);
+  const hiddenItemKeys = sanitizeHiddenItemKeys(state.hiddenItemKeys);
+  const hiddenKeys = new Set(hiddenItemKeys);
+  const items = sanitizeItems(state.items)
+    .filter((item) => !(hiddenKeys.has(item.key) && isFreeOnlyStoredItem(item)));
   const categories = sanitizeCategories(state.categories);
   const folders = sanitizeFolders(state.folders, categories);
   const itemKeys = new Set(items.map((item) => item.key));
@@ -458,6 +480,7 @@ export function sanitizeState(value) {
     folders,
     favorites,
     assignments,
+    hiddenItemKeys,
     lastSyncedAt: cleanDate(state.lastSyncedAt),
   };
 }
@@ -478,6 +501,7 @@ export function createOrganizationBackup(value, exportedAt = new Date()) {
       assignments: Object.fromEntries(
         Object.entries(state.assignments).map(([itemKey, folderIds]) => [itemKey, [...folderIds]]),
       ),
+      hiddenItemKeys: [...state.hiddenItemKeys],
     },
   };
 }
@@ -529,6 +553,10 @@ export function restoreOrganizationBackup(currentValue, backupValue) {
     folders: backupValue.data.folders,
     favorites: backupValue.data.favorites,
     assignments: backupValue.data.assignments,
+    // Older backups have no list of removed free items; keep the current one then.
+    hiddenItemKeys: Array.isArray(backupValue.data.hiddenItemKeys)
+      ? backupValue.data.hiddenItemKeys
+      : currentState.hiddenItemKeys,
   });
   const requestedItemKeys = new Set([...requestedFavorites, ...requestedAssignments]);
   const restoredItemKeys = new Set([
